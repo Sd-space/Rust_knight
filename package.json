@@ -1,0 +1,17 @@
+{
+  "name": "rust-knight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --require ./scripts/patch-vite-net-use.cjs ./node_modules/vite/bin/vite.js --configLoader native --host 127.0.0.1",
+    "build": "node --require ./scripts/patch-vite-net-use.cjs ./node_modules/vite/bin/vite.js --configLoader native build --outDir dist",
+    "preview": "node --require ./scripts/patch-vite-net-use.cjs ./node_modules/vite/bin/vite.js --configLoader native preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}
