@@ -37,6 +37,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.lastSparkAt = 0;
     this.respawnTween = null;
     this.runFrame = false;
+    this.wasGroundedLastFrame = false;
     this.lastActivity = {
       isMoving: false,
       isCoasting: false,
@@ -52,6 +53,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   update(time) {
+    const incomingVerticalSpeed = this.body.velocity.y;
     const direction = this.getMovementDirection();
     const grounded = this.isGrounded();
     const jumpPressed = this.wasJumpPressed();
@@ -61,6 +63,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.applyOverheatedState(grounded);
       this.updateActivity(0, grounded);
       this.updatePose(0, grounded, time);
+      this.emitLandingIfNeeded(grounded, incomingVerticalSpeed);
       return;
     }
 
@@ -77,6 +80,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.applyAirGravity(jumpReleased);
     this.updateActivity(direction, grounded);
     this.updatePose(direction, grounded, time);
+    this.emitLandingIfNeeded(grounded, incomingVerticalSpeed);
   }
 
   setOverheated(overheated) {
@@ -117,6 +121,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       isGrounded: false,
       moveIntensity: 0
     };
+    this.wasGroundedLastFrame = false;
     this.clearTint();
     this.playRespawnAnimation();
   }
@@ -255,7 +260,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
 
     if (this.inputLocked) {
-      this.setTexture("robot-idle");
+      this.setTexture("robot-disabled");
       this.setTint(0x55ff9a);
       return;
     }
@@ -275,6 +280,16 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
     this.setTexture("robot-idle");
     this.clearTint();
+  }
+
+  emitLandingIfNeeded(grounded, incomingVerticalSpeed) {
+    if (grounded && !this.wasGroundedLastFrame && incomingVerticalSpeed > 150) {
+      this.emit("player:landed", {
+        impact: Phaser.Math.Clamp(incomingVerticalSpeed / PLAYER_TUNING.maxSpeedY, 0.35, 1)
+      });
+    }
+
+    this.wasGroundedLastFrame = grounded;
   }
 
   emitSparks(time) {

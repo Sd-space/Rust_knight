@@ -1,4 +1,5 @@
 import * as Phaser from "phaser/dist/phaser.esm.js";
+import { AudioSystem } from "../systems/AudioSystem.js";
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
@@ -7,6 +8,8 @@ export class MenuScene extends Phaser.Scene {
 
   create() {
     const { width, height } = this.scale;
+    this.audioSystem = AudioSystem.get(this);
+    this.hasStarted = false;
     this.cameras.main.setBackgroundColor("#070b0d");
 
     this.add.rectangle(width / 2, height / 2, width, height, 0x070b0d);
@@ -32,7 +35,7 @@ export class MenuScene extends Phaser.Scene {
       fontSize: "28px",
       color: "#33f2ff",
       fontStyle: "700"
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
     this.tweens.add({
       targets: startText,
@@ -48,11 +51,24 @@ export class MenuScene extends Phaser.Scene {
       color: "#c5dde2"
     }).setOrigin(0.5);
 
+    this.add.text(width / 2, 544, "Press M to mute machine audio.", {
+      fontFamily: "Inter, Arial, sans-serif",
+      fontSize: "16px",
+      color: "#7ea0a7"
+    }).setOrigin(0.5);
+
+    this.input.once("pointerdown", () => this.startGame());
+    startText.on("pointerdown", () => this.startGame());
     this.input.keyboard.once("keydown-ENTER", () => this.startGame());
     this.input.keyboard.once("keydown-SPACE", () => this.startGame());
+    this.input.keyboard.on("keydown-M", () => this.audioSystem.toggleMuted());
   }
 
   startGame() {
+    if (this.hasStarted) return;
+    this.hasStarted = true;
+    this.audioSystem.ensureUnlocked();
+    this.audioSystem.playStart();
     this.scene.start("GameScene");
   }
 }

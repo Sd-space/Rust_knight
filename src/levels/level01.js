@@ -71,6 +71,13 @@ export const level01 = {
       height: 20
     },
     {
+      type: "coolant-pool",
+      x: 1360,
+      y: 664,
+      width: 146,
+      height: 56
+    },
+    {
       type: "laser",
       x: 1308,
       y: 246,

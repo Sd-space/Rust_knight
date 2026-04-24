@@ -1,9 +1,11 @@
 import * as Phaser from "phaser/dist/phaser.esm.js";
 import { ExitGate } from "../entities/ExitGate.js";
-import { ConveyorHazard, CrusherHazard, LaserHazard, SpikeHazard } from "../entities/Hazard.js";
+import { ConveyorHazard, CoolantPoolHazard, CrusherHazard, LaserHazard, SpikeHazard } from "../entities/Hazard.js";
 import { Player } from "../entities/Player.js";
 import { UpgradePickup } from "../entities/UpgradePickup.js";
 import { level01 } from "../levels/level01.js";
+import { AUDIO_EVENTS } from "../systems/AudioEvents.js";
+import { AudioSystem } from "../systems/AudioSystem.js";
 import { LEVEL_EVENTS } from "../systems/LevelEvents.js";
 import { OverheatSystem, OVERHEAT_EVENTS } from "../systems/OverheatSystem.js";
 import { UPGRADE_EVENTS } from "../systems/UpgradeEvents.js";
@@ -11,8 +13,8 @@ import { UPGRADE_EVENTS } from "../systems/UpgradeEvents.js";
 export class GameScene extends Phaser.Scene {
   constructor() {
     super("GameScene");
-    this.maxLives = 3;
-    this.lives = 3;
+    this.maxLives = 5;
+    this.lives = 5;
     this.player = null;
     this.keys = null;
     this.platforms = null;
@@ -32,13 +34,17 @@ export class GameScene extends Phaser.Scene {
     this.activatedCheckpoints = new Set();
     this.completed = false;
     this.worldWidth = level01.world.width;
+    this.audioSystem = null;
   }
 
   create() {
-    this.cameras.main.setBackgroundColor("#081013");
+    this.audioSystem = AudioSystem.get(this);
+    this.audioSystem.startAmbience("game");
+    this.cameras.main.setBackgroundColor("#d8c4f0");
     this.completed = false;
-    this.maxLives = 3;
+    this.maxLives = 5;
     this.lives = this.maxLives;
+    this.lastUpdateTime = 0;
     this.level = level01;
     this.worldWidth = this.level.world.width;
     this.respawnPoint = { ...this.level.playerStart };
@@ -55,15 +61,20 @@ export class GameScene extends Phaser.Scene {
 
     this.platforms = this.physics.add.staticGroup();
     this.createPlatforms();
+    this.createMachineArchitecture();
+    this.createBoundaryDoors();
     this.createLevelNotes();
     this.createCheckpoints();
     this.createHazards();
     this.createPickups();
+    this.createMachineAnchors();
 
     this.player = new Player(this, this.level.playerStart.x, this.level.playerStart.y);
     this.overheat = new OverheatSystem(this);
     this.overheat.reset();
     this.player.on("player:jumped", () => this.overheat.addJumpHeat());
+    this.player.on("player:jumped", () => this.audioSystem.playJump());
+    this.player.on("player:landed", ({ impact }) => this.audioSystem.playLand(impact));
 
     this.playerPlatformCollider = this.physics.add.collider(this.player, this.platforms);
     this.physics.add.overlap(this.player, this.checkpoints, this.activateCheckpoint, null, this);
@@ -78,16 +89,19 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setDeadzone(220, 100);
 
     this.keys = this.input.keyboard.addKeys({
-      restart: Phaser.Input.Keyboard.KeyCodes.R
+      restart: Phaser.Input.Keyboard.KeyCodes.R,
+      mute: Phaser.Input.Keyboard.KeyCodes.M
     });
 
     this.scene.launch("UIScene", {
-      message: "Collect modules to improve traversal, then reach the exit."
+      message: "Collect modules, survive the machine, and reach the exit."
     });
     this.events.emit(LEVEL_EVENTS.livesChanged, this.getLivesState());
+    this.events.emit(AUDIO_EVENTS.muteChanged, this.audioSystem.isMuted());
 
     this.events.on(OVERHEAT_EVENTS.started, () => {
       this.cameras.main.shake(180, 0.004);
+      this.audioSystem.playOverheat();
       if (this.loseLife("Core overheated. One chassis cell burned out.", { respawn: false })) {
         if (this.playerPlatformCollider) {
           this.playerPlatformCollider.active = false;
@@ -99,14 +113,29 @@ export class GameScene extends Phaser.Scene {
     this.events.on(OVERHEAT_EVENTS.recovered, () => {
       this.player.setOverheated(false);
       this.player.setInputLocked(false);
+      this.audioSystem.playRecovered();
       if (this.playerPlatformCollider) {
         this.playerPlatformCollider.active = true;
       }
       this.player.emitCoolantBurst();
     });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.audioSystem.stopAmbience();
+    });
   }
 
   update(time) {
+    if (Phaser.Input.Keyboard.JustDown(this.keys.mute)) {
+      const muted = this.audioSystem.toggleMuted();
+      if (muted) {
+        this.audioSystem.stopAmbience();
+      } else {
+        this.audioSystem.startAmbience("game");
+      }
+      this.events.emit(AUDIO_EVENTS.muteChanged, muted);
+    }
+
     if (Phaser.Input.Keyboard.JustDown(this.keys.restart)) {
       this.scene.stop("UIScene");
       this.scene.restart();
@@ -127,7 +156,7 @@ export class GameScene extends Phaser.Scene {
     this.overheat.update(deltaMs, this.player.getActivity());
 
     if (!this.player.isOverheated() && this.player.y > this.level.world.fallY) {
-      this.loseLife("Signal lost below the machine. One life spent.");
+      this.loseLife("Signal lost below the machine. One body spent.");
     }
 
   }
@@ -142,61 +171,79 @@ export class GameScene extends Phaser.Scene {
   }
 
   createFallbackBackdrop() {
-    this.add.grid(this.worldWidth / 2, 360, this.worldWidth, 720, 64, 64, 0x0f171a, 0.45, 0x24363c, 0.3);
+    this.add.rectangle(this.worldWidth / 2, 160, this.worldWidth, 320, 0xd7c2ef, 1).setDepth(-20);
+    this.add.rectangle(this.worldWidth / 2, 470, this.worldWidth, 500, 0xa884c5, 1).setDepth(-19);
   }
 
   createMachineBackdrop() {
-    const farPipes = [];
-    const midPanels = [];
-    this.add.grid(this.worldWidth / 2, 360, this.worldWidth, 720, 64, 64, 0x0f171a, 0.45, 0x24363c, 0.3);
-    const gears = [];
-    const warningLights = [];
-    const pistons = [];
+    const parallaxImages = [];
+    const glowStrips = [];
+    const steamStacks = [];
 
-    for (let x = 40; x < this.worldWidth; x += 360) {
-      const panel = this.add.image(x, 176 + (x % 720 === 40 ? 42 : 0), "wall-panel").setAlpha(0.82).setDepth(-10);
-      midPanels.push(panel);
-      farPipes.push(this.add.image(x + 120, 84, "pipe-segment").setAlpha(0.72).setDepth(-12));
-      farPipes.push(this.add.image(x + 218, 84, "pipe-segment").setAlpha(0.72).setDepth(-12));
+    this.add.rectangle(this.worldWidth / 2, 170, this.worldWidth, 360, 0xd8c4f0, 1).setDepth(-30);
+    this.add.rectangle(this.worldWidth / 2, 340, this.worldWidth, 260, 0xc3a8e0, 0.55).setDepth(-29);
+    this.add.rectangle(this.worldWidth / 2, 520, this.worldWidth, 400, 0x8c6ab0, 1).setDepth(-24);
+
+    for (let x = 0; x < this.worldWidth; x += 240) {
+      const tower = this.add.image(x + 56, 118 + ((x / 240) % 2) * 18, "factory-window").setOrigin(0, 0).setAlpha(0.6).setDepth(-28);
+      parallaxImages.push({ image: tower, x: 0.2 });
+
+      const rearBlock = this.add.rectangle(x + 120, 366, 170, 320 - ((x / 120) % 4) * 34, 0x9f7ac1, 0.34).setDepth(-26);
+      rearBlock.setOrigin(0.5, 1);
     }
 
-    for (let x = 120; x < this.worldWidth; x += 360) {
-      this.add.rectangle(x, 360, 28, 720, 0x10191d, 0.62);
-      this.add.rectangle(x + 108, 116, 130, 16, 0x17272d, 0.74);
-      this.add.rectangle(x + 180, 682, 220, 18, 0x1b2a2f, 0.86);
-      gears.push(this.add.image(x + 220, 220, "gear-large").setAlpha(0.46).setDepth(-9));
-      warningLights.push(this.add.image(x + 74, 548, "warning-light").setAlpha(0.85).setDepth(1));
-      const pistonBody = this.add.rectangle(x + 290, 196, 18, 124, 0x1c2d33, 0.8).setDepth(-7);
-      const pistonHead = this.add.rectangle(x + 290, 260, 36, 18, 0xffb238, 0.72).setDepth(-6);
-      pistons.push({ pistonBody, pistonHead });
+    for (let x = 40; x < this.worldWidth; x += 280) {
+      const tank = this.add.image(x, 462 - ((x / 280) % 3) * 12, "tank-shell").setOrigin(0, 0).setAlpha(0.92).setDepth(-18);
+      parallaxImages.push({ image: tank, x: 0.45 });
+
+      const stack = this.add.rectangle(x + 82, 452, 22, 208, 0x6b508c, 0.85).setOrigin(0.5, 1).setDepth(-19);
+      const cap = this.add.circle(x + 82, 238, 12, 0x5d447d, 1).setDepth(-19);
+      parallaxImages.push({ image: stack, x: 0.44 });
+      parallaxImages.push({ image: cap, x: 0.44 });
+
+      steamStacks.push({ x: x + 82, y: 220, depth: -17 });
     }
 
-    farPipes.forEach((pipe) => pipe.setScrollFactor(0.28, 1));
-    midPanels.forEach((panel) => panel.setScrollFactor(0.46, 1));
-    gears.forEach((gear) => gear.setScrollFactor(0.62, 1));
+    for (let x = 0; x < this.worldWidth; x += 176) {
+      const fence = this.add.image(x, 616, "fence-strip").setOrigin(0, 1).setDepth(5).setAlpha(0.88);
+      const pipe = this.add.image(x + 12, 574 - ((x / 176) % 2) * 14, "pipe-segment").setOrigin(0, 0.5).setDepth(-7).setAlpha(0.96);
+      const light = this.add.image(x + 34, 596, "glow-strip").setScale(0.72, 0.9).setDepth(4).setAlpha(0.25);
+      glowStrips.push(light);
+      parallaxImages.push({ image: pipe, x: 0.72 });
+      parallaxImages.push({ image: fence, x: 0.88 });
+    }
+
+    for (let x = 120; x < this.worldWidth; x += 320) {
+      const cable = this.add.image(x, 42, "hanging-cable").setOrigin(0.5, 0).setDepth(-12).setAlpha(0.6);
+      parallaxImages.push({ image: cable, x: 0.55 });
+      const vent = this.add.image(x + 68, 520, "vent-fan").setScale(1.4).setDepth(-10).setAlpha(0.32);
+      this.tweens.add({
+        targets: vent,
+        angle: 360,
+        duration: 9000,
+        repeat: -1
+      });
+    }
+
+    this.add.rectangle(this.worldWidth / 2, 690, this.worldWidth, 68, 0x6f5590, 1).setDepth(-1);
+    this.add.rectangle(this.worldWidth / 2, 642, this.worldWidth, 16, 0xe5d9f4, 0.45).setDepth(0);
+
+    parallaxImages.forEach(({ image, x }) => image.setScrollFactor(x, 1));
 
     this.tweens.add({
-      targets: gears,
-      angle: 360,
-      duration: 8200,
-      repeat: -1
-    });
-
-    this.tweens.add({
-      targets: warningLights,
-      alpha: 0.22,
-      duration: 520,
+      targets: glowStrips,
+      alpha: 0.85,
+      duration: 1600,
       yoyo: true,
       repeat: -1
     });
 
-    this.tweens.add({
-      targets: pistons.map((piston) => piston.pistonHead),
-      y: "-=22",
-      duration: 920,
-      ease: "Sine.inOut",
-      yoyo: true,
-      repeat: -1
+    steamStacks.forEach((stack, index) => {
+      this.time.addEvent({
+        delay: 900 + index * 180,
+        loop: true,
+        callback: () => this.emitSteam(stack.x, stack.y, stack.depth)
+      });
     });
   }
 
@@ -206,14 +253,54 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  createMachineArchitecture() {
+    this.level.platforms.forEach((platform) => {
+      const width = platform.tiles * 64;
+
+      this.add.rectangle(platform.x + width / 2, platform.y + 10, width, 8, 0x7a5d9c, 0.92).setDepth(2);
+      this.add.rectangle(platform.x + width / 2, platform.y + 28, width, 4, 0xffffff, 0.18)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(1);
+
+      this.createScaffoldWall(platform.x, platform.y + 32, platform.tiles);
+    });
+  }
+
+  createScaffoldWall(x, startY, columns) {
+    const rows = Math.max(1, Math.ceil((720 - startY) / 64));
+
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < columns; col += 1) {
+        const tile = this.platforms.create(x + col * 64, startY + row * 64, "scaffold-tile");
+        tile.setOrigin(0, 0);
+        tile.setDepth(-1);
+        tile.refreshBody();
+      }
+    }
+  }
+
+  createBoundaryDoors() {
+    const doors = [
+      { x: 28, y: 528 },
+      { x: 3460, y: 484 }
+    ];
+
+    doors.forEach((door) => {
+      this.add.image(door.x, door.y, "sealed-door").setOrigin(0, 0).setDepth(6);
+    });
+  }
+
   createLevelNotes() {
     this.level.notes.forEach((note) => {
+      const panel = this.add.rectangle(note.x + 6, note.y + 18, 308, 68, 0x7a5d9c, 0.5).setOrigin(0, 0).setDepth(3);
+      panel.setStrokeStyle(1, 0xe8def7, 0.5);
+
       this.add.text(note.x, note.y, note.text, {
         fontFamily: "Inter, Arial, sans-serif",
         fontSize: "17px",
-        color: "#7ea0a7",
+        color: "#f4effb",
         wordWrap: { width: 360 }
-      });
+      }).setDepth(4);
     });
   }
 
@@ -236,10 +323,10 @@ export class GameScene extends Phaser.Scene {
         checkpoint.y + checkpoint.height / 2,
         18,
         checkpoint.height,
-        0x33f2ff,
+        0xf3ecff,
         0.22
       );
-      post.setStrokeStyle(1, 0x33f2ff, 0.8);
+      post.setStrokeStyle(1, 0xffffff, 0.85);
     });
   }
 
@@ -274,6 +361,7 @@ export class GameScene extends Phaser.Scene {
     if (hazardConfig.type === "spikes") return new SpikeHazard(this, hazardConfig);
     if (hazardConfig.type === "laser") return new LaserHazard(this, hazardConfig);
     if (hazardConfig.type === "crusher") return new CrusherHazard(this, hazardConfig);
+    if (hazardConfig.type === "coolant-pool") return new CoolantPoolHazard(this, hazardConfig);
 
     throw new Error(`Unknown hazard type: ${hazardConfig.type}`);
   }
@@ -284,6 +372,64 @@ export class GameScene extends Phaser.Scene {
       tile.setOrigin(0, 0);
       tile.refreshBody();
     }
+  }
+
+  createMachineAnchors() {
+    const start = this.level.playerStart;
+    const exit = this.level.exit;
+
+    const startRoom = this.add.rectangle(start.x + 84, start.y - 24, 180, 168, 0x8d72b1, 0.38).setDepth(-2);
+    startRoom.setStrokeStyle(2, 0xe6dbf6, 0.7);
+    this.add.circle(start.x + 84, start.y + 6, 40, 0xffffff, 0.14)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(-1);
+    this.add.image(start.x + 84, start.y - 34, "start-core").setScale(2.2).setDepth(4);
+
+    const exitRoom = this.add.rectangle(exit.x + exit.width / 2, exit.y + exit.height / 2 - 4, 230, 188, 0x8d72b1, 0.4).setDepth(5);
+    exitRoom.setStrokeStyle(2, 0xf2ebfe, 0.85);
+    this.add.rectangle(exit.x + exit.width / 2, exit.y - 34, 164, 10, 0xffffff, 0.22)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(5);
+
+    const signX = exit.x - 134;
+    const signY = exit.y - 76;
+    const sign = this.add.rectangle(signX, signY, 122, 34, 0x142534, 0.98).setDepth(10);
+    sign.setStrokeStyle(2, 0x63f1ff, 0.8);
+    const signGlow = this.add.rectangle(signX, signY, 122, 34, 0x63f1ff, 0.12)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(9);
+    this.add.text(signX, signY, "EXIT ->", {
+      fontFamily: "Inter, Arial, sans-serif",
+      fontSize: "15px",
+      color: "#d7fbff",
+      fontStyle: "800"
+    }).setOrigin(0.5).setDepth(11);
+    this.tweens.add({
+      targets: signGlow,
+      alpha: 0.22,
+      duration: 920,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.inOut"
+    });
+  }
+
+  emitSteam(x, y, depth = -2) {
+    const puff = this.add.image(x + Phaser.Math.Between(-8, 8), y + Phaser.Math.Between(-6, 6), "steam-puff");
+    puff.setDepth(depth);
+    puff.setAlpha(0.18);
+    puff.setScale(Phaser.Math.FloatBetween(0.8, 1.25));
+
+    this.tweens.add({
+      targets: puff,
+      y: y - Phaser.Math.Between(36, 72),
+      x: puff.x + Phaser.Math.Between(-18, 18),
+      alpha: 0,
+      scale: puff.scaleX * 1.6,
+      duration: Phaser.Math.Between(1400, 2000),
+      ease: "Sine.easeOut",
+      onComplete: () => puff.destroy()
+    });
   }
 
   activateCheckpoint(_player, zone) {
@@ -303,7 +449,7 @@ export class GameScene extends Phaser.Scene {
 
     if (!hazard?.isLethal()) return;
 
-    this.loseLife("Chassis ruptured. One life spent.");
+    this.loseLife(hazard.getFailureMessage?.() ?? "Chassis ruptured. One body spent.");
   }
 
   collectPickup(_player, zone) {
@@ -314,12 +460,14 @@ export class GameScene extends Phaser.Scene {
     this.collectedUpgrades.add(upgrade.id);
     this.player.applyUpgrade(upgrade.id);
     this.overheat.applyUpgrade(upgrade.id);
+    this.audioSystem.playPickup();
     this.events.emit(UPGRADE_EVENTS.collected, upgrade);
     this.events.emit(LEVEL_EVENTS.message, `${upgrade.name} installed. ${upgrade.description}`);
   }
 
   respawnPlayer(message = "Signal lost. Rebuilding from last stable memory.") {
     this.cameras.main.shake(160, 0.003);
+    this.audioSystem.playHazardHit();
     this.overheat.reset();
     this.player.respawnAt(this.respawnPoint.x, this.respawnPoint.y);
     this.events.emit(LEVEL_EVENTS.message, message);
@@ -339,9 +487,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (shouldRespawn) {
-      this.respawnPlayer(`${message} ${this.lives} lives remain.`);
+      this.respawnPlayer(`${message} ${this.lives} bodies remain.`);
     } else {
-      this.events.emit(LEVEL_EVENTS.message, `${message} ${this.lives} lives remain.`);
+      this.events.emit(LEVEL_EVENTS.message, `${message} ${this.lives} bodies remain.`);
     }
 
     return true;
@@ -360,6 +508,7 @@ export class GameScene extends Phaser.Scene {
     this.player.setOverheated(false);
     this.overheat.reset();
     this.cameras.main.shake(280, 0.006);
+    this.audioSystem.playGameOver();
     this.scene.stop("UIScene");
     this.scene.start("GameOverScene", { reason });
   }
@@ -372,7 +521,8 @@ export class GameScene extends Phaser.Scene {
     this.player.setOverheated(false);
     this.overheat.reset();
     this.exitGate.setComplete();
+    this.audioSystem.playExit();
     this.cameras.main.flash(260, 85, 255, 154);
-    this.events.emit(LEVEL_EVENTS.complete, "Exit reached. The core opens.");
+    this.events.emit(LEVEL_EVENTS.complete, "Level Cleared.");
   }
 }

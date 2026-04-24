@@ -47,7 +47,7 @@ The project should eventually include:
 | 5 | Environmental Hazards | Complete | Spikes, timed lasers, moving crushers, conveyors, telegraphs, and hazard respawn. |
 | 6 | Upgrades | Complete | Jump, cooling, and thermal boot pickups with gameplay effects and HUD chips. |
 | 7 | Visual Identity | Complete | Generated robot states, industrial tiles, pipes, panels, gears, warning lights, and sparks. |
-| 8 | Sound Design | Pending | Add ambience, effects, and mute controls. |
+| 8 | Sound Design | Complete | Synth ambience, gameplay cues, hazard audio, and mute controls wired into HUD and keyboard. |
 | 9 | Menus, UX, and Game Flow | Pending | Add pause, retry, controls, and win screens. |
 | 10 | Level Authoring and Expansion | Pending | Move toward JSON or Tiled level data. |
 | 11 | Polish and Balancing | Pending | Tune difficulty, feel, timing, effects, and checkpoints. |
